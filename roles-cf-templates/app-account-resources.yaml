@@ -1,0 +1,355 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Creates IAM roles for Terraform and GitHub Actions for the application account.
+
+Parameters:
+  Env:
+    Type: String
+    Default: dev
+  Branch:
+    Type: String
+    Default: dev
+  FrontendRepoName:
+    Type: String
+    Default: frontend-repo
+  BackendRepoName:
+    Type: String
+    Default: backend-repo
+  DevOpsAccountId:
+    Type: String
+    Default: "<DevOps Account ID>"
+  AppAccountId:
+    Type: String
+    Default: "<Dev Account ID>"
+
+Resources:
+  SecretsInfraTfRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub project-${Env}-secrets-infra-tf
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS:
+                - !Sub arn:aws-us-gov:iam::${DevOpsAccountId}:root
+                - !Sub arn:aws-us-gov:iam::${DevOpsAccountId}:role/github-action-${Env}-secrets-infra
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: SecretsManagerAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: CreateSecret
+                Effect: Allow
+                Action:
+                  - secretsmanager:TagResource
+                  - secretsmanager:UntagResource
+                  - secretsmanager:UpdateSecret
+                  - secretsmanager:CreateSecret
+                  - secretsmanager:DeleteSecret
+                  - secretsmanager:ListSecretVersionIds
+                  - secretsmanager:DescribeSecret
+                  - secretsmanager:ListSecrets
+                  - secretsmanager:GetResourcePolicy
+                Resource: !Sub arn:aws-us-gov:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:project/${Env}/*
+
+  AppInfraTfRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub project-${Env}-app-infra-tf
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS:
+                - !Sub arn:aws-us-gov:iam::${DevOpsAccountId}:role/github-action-${Env}-app-infra
+                - !Sub arn:aws-us-gov:iam::${DevOpsAccountId}:root
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: AppInfraPermissions
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - iam:ListAttachedRolePolicies
+                  - iam:ListPolicies
+                  - iam:ListPoliciesGrantingServiceAccess
+                  - iam:ListPolicyTags
+                  - iam:ListPolicyVersions
+                  - iam:ListRolePolicies
+                  - iam:ListRoles
+                  - iam:ListRoleTags
+                  - iam:GetPolicy
+                  - iam:GetPolicyVersion
+                  - iam:GetRole
+                  - iam:GetRolePolicy
+                  - iam:CreateRole
+                  - iam:CreatePolicy
+                  - iam:CreatePolicyVersion
+                  - iam:CreateServiceLinkedRole
+                  - iam:DeleteRole
+                  - iam:DeletePolicy
+                  - iam:DeletePolicyVersion
+                  - iam:DeleteRolePolicy
+                  - iam:DetachRolePolicy
+                  - iam:UpdateRole
+                  - iam:UpdateRoleDescription
+                  - iam:AttachRolePolicy
+                  - iam:PutRolePolicy
+                  - iam:TagPolicy
+                  - iam:TagRole
+                  - iam:UntagRole
+                  - iam:ListInstanceProfilesForRole
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - iam:GetRole
+                  - iam:PassRole
+                Resource: !Sub arn:aws-us-gov:iam::${AWS::AccountId}:role/project-${Env}-*
+              - Effect: Allow
+                Action:
+                  - ec2:DescribeVpcs
+                  - ec2:DescribeSubnets
+                  - ec2:DescribeRouteTables
+                  - ec2:CreateSecurityGroup
+                  - ec2:AuthorizeSecurityGroupIngress
+                  - ec2:AuthorizeSecurityGroupEgress
+                  - ec2:DeleteSecurityGroup
+                  - ec2:CreateTags
+                  - ec2:DescribeSecurityGroups
+                  - ec2:DescribeNetworkInterfaces
+                  - ec2:RevokeSecurityGroupEgress
+                  - ec2:DescribeInternetGateways
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - s3:CreateBucket
+                  - s3:PutBucketPolicy
+                  - s3:PutEncryptionConfiguration
+                  - s3:PutBucketTagging
+                  - s3:ListBucket
+                  - s3:ListTagsForResource
+                  - s3:PutBucketLogging
+                  - s3:PutBucketVersioning
+                  - s3:PutBucketPublicAccessBlock
+                  - s3:DeleteBucketPolicy
+                  - s3:PutBucketAcl
+                  - s3:TagResource
+                  - s3:UntagResource
+                  - s3:Get*
+                  - s3:DeleteBucket
+                Resource: arn:aws-us-gov:s3:::*
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:PutRetentionPolicy
+                  - logs:DeleteLogGroup
+                  - logs:DescribeLogGroups
+                  - logs:TagResource
+                  - logs:UntagResource
+                  - logs:ListTagsForResource
+                Resource: arn:aws-us-gov:logs:*:*:log-group:*
+              - Effect: Allow
+                Action:
+                  - sqs:CreateQueue
+                  - sqs:DeleteQueue
+                  - sqs:GetQueueAttributes
+                  - sqs:SetQueueAttributes
+                  - sqs:TagQueue
+                  - sqs:UntagQueue
+                  - sqs:listqueuetags
+                Resource: !Sub arn:aws-us-gov:sqs:*:*:project-${Env}*
+              - Effect: Allow
+                Action:
+                  - secretsmanager:DescribeSecret
+                Resource: !Sub arn:aws-us-gov:secretsmanager:*:*:secret:project/${Env}/*
+              - Effect: Allow
+                Action:
+                  - ecr:CreateRepository
+                  - ecr:DeleteRepository
+                  - ecr:DescribeRepositories
+                  - ecr:SetRepositoryPolicy
+                  - ecr:PutImageScanningConfiguration
+                  - ecr:TagResource
+                  - ecr:ListTagsForResource
+                  - ecr:UntagResource
+                  - ecr:GetRepositoryPolicy
+                  - ecr:SetRepositoryPolicy
+                  - ecr:PutRegistryPolicy
+                  - ecr:DeleteRepositoryPolicy
+                Resource: arn:aws-us-gov:ecr:*:*:repository/*
+              - Effect: Allow
+                Action:
+                  - ecs:CreateCluster
+                  - ecs:DeleteCluster
+                  - ecs:DescribeClusters
+                  - ecs:CreateService
+                  - ecs:UpdateService
+                  - ecs:DeleteService
+                  - ecs:DescribeServices
+                  - ecs:RegisterTaskDefinition
+                  - ecs:DeregisterTaskDefinition
+                  - ecs:DescribeTaskDefinition
+                  - ecs:TagResource
+                  - ecs:untagResource
+                  - ecs:DeleteTaskDefinitions
+                  - ecs:DeleteTaskSet
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - elasticloadbalancing:DescribeLoadBalancerAttributes
+                  - elasticloadbalancing:DescribeTags
+                  - elasticloadbalancing:ApplySecurityGroupsToLoadBalancer
+                  - elasticloadbalancing:AttachLoadBalancerToSubnets
+                  - elasticloadbalancing:ConfigureHealthCheck
+                  - elasticloadbalancing:CreateLoadBalancer
+                  - elasticloadbalancing:CreateLoadBalancerListeners
+                  - elasticloadbalancing:CreateListener
+                  - elasticloadbalancing:ModifyTargetGroup
+                  - elasticloadbalancing:ModifyTargetGroupAttributes
+                  - elasticloadbalancing:CreateTargetGroup
+                  - elasticloadbalancing:DeleteLoadBalancer
+                  - elasticloadbalancing:DeleteLoadBalancerListeners
+                  - elasticloadbalancing:DetachLoadBalancerFromSubnets
+                  - elasticloadbalancing:DisableAvailabilityZonesForLoadBalancer
+                  - elasticloadbalancing:EnableAvailabilityZonesForLoadBalancer
+                  - elasticloadbalancing:ModifyLoadBalancerAttributes
+                  - elasticloadbalancing:SetLoadBalancerListenerSSLCertificate
+                  - elasticloadbalancing:SetLoadBalancerPoliciesForBackendServer
+                  - elasticloadbalancing:AddTags
+                  - elasticloadbalancing:RemoveTags
+                  - elasticloadbalancing:DescribeLoadBalancers
+                  - elasticloadbalancing:DescribeTargetGroups
+                  - elasticloadbalancing:DescribeTargetGroupAttributes
+                  - elasticloadbalancing:DescribeListeners
+                  - elasticloadbalancing:DescribeListenerAttributes
+                  - elasticloadbalancing:DeleteListener
+                  - elasticloadbalancing:DescribeRules
+                  - elasticloadbalancing:DeleteTargetGroup
+                  - elasticloadbalancing:DeleteRule
+                  - elasticloadbalancing:ModifyRule
+                  - elasticloadbalancing:CreateRule
+                  - elasticloadbalancing:AddListenerCertificates
+                  - elasticloadbalancing:ModifyListener
+                  - elasticloadbalancing:ModifyListenerAttributes
+                  - elasticloadbalancing:RemoveListenerCertificates
+                  - elasticloadbalancing:SetRulePriorities
+                  - elasticloadbalancing:SetSubnets
+                  - elasticloadbalancing:SetSecurityGroups
+                  - elasticloadbalancing:SetWebAcl
+                  - elasticloadbalancing:DescribeListenerCertificates
+                  - elasticloadbalancing:DescribeSSLPolicies
+                  - elasticloadbalancing:DescribeTargetHealth
+                  - elasticloadbalancing:GetTrustStoreCaCertificatesBundle
+                  - elasticloadbalancing:GetTrustStoreRevocationContent
+                  - ec2:DescribeNetworkInterfaces
+                Resource: "*"
+
+  GitHubActionProfileAppRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub github-action-${Env}-frontend-app
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub arn:aws-us-gov:iam::${AppAccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+              StringLike:
+                token.actions.githubusercontent.com:sub: !Sub repo:${FrontendRepoName}:ref:refs/heads/${Branch}
+      Policies:
+        - PolicyName: GitHubProfileAppPermissions
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ecr:GetAuthorizationToken
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:BatchGetImage
+                  - ecr:PutImage
+                  - ecr:InitiateLayerUpload
+                  - ecr:UploadLayerPart
+                  - ecr:CompleteLayerUpload
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - ecs:DescribeServices
+                  - ecs:DescribeTaskDefinition
+                  - ecs:RegisterTaskDefinition
+                  - ecs:UpdateService
+                Resource: "*"
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Sub arn:aws-us-gov:secretsmanager:${AWS::Region}:${AppAccountId}:secret:project/slack/url-*
+              - Effect: Allow
+                Action: sts:GetCallerIdentity
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - iam:GetRole
+                  - iam:PassRole
+                Resource:
+                  - !Sub arn:aws-us-gov:sts::${AppAccountId}:assumed-role/github-action-${Env}-*
+                  - !Sub arn:aws-us-gov:iam::${AppAccountId}:role/project-${Env}-*
+
+  GitHubActionServiceAppRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub github-action-${Env}-backend-app
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub arn:aws-us-gov:iam::${AppAccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+              StringLike:
+                token.actions.githubusercontent.com:sub: !Sub repo:${BackendRepoName}:ref:refs/heads/${Branch}
+      Policies:
+        - PolicyName: GitHubServiceAppPermissions
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ecr:GetAuthorizationToken
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:BatchGetImage
+                  - ecr:PutImage
+                  - ecr:InitiateLayerUpload
+                  - ecr:UploadLayerPart
+                  - ecr:CompleteLayerUpload
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - ecs:DescribeServices
+                  - ecs:DescribeTaskDefinition
+                  - ecs:RegisterTaskDefinition
+                  - ecs:UpdateService
+                Resource: "*"
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Sub arn:aws-us-gov:secretsmanager:${AWS::Region}:${AppAccountId}:secret:project/slack/url-*
+              - Effect: Allow
+                Action: sts:GetCallerIdentity
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - iam:GetRole
+                  - iam:PassRole
+                Resource:
+                  - !Sub arn:aws-us-gov:sts::${AppAccountId}:assumed-role/github-action-${Env}-*
+                  - !Sub arn:aws-us-gov:iam::${AppAccountId}:role/project-${Env}-*

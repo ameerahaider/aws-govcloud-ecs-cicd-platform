@@ -1,0 +1,23 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Creates an IAM Role that grants AdministratorAccess and allows DevOps account to assume it
+
+Parameters:
+  DevOpsAccountId:
+    Type: String
+    Description: The AWS Account ID of the DevOps account allowed to assume the role
+
+Resources:
+  DevOpsAdminRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: TerraformExecutionRole
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub "arn:aws:iam::${DevOpsAccountId}:root"
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AdministratorAccess
+      Description: Role for DevOps account to assume with AdministratorAccess

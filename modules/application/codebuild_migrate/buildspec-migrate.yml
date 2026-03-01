@@ -1,0 +1,31 @@
+version: 0.2
+
+phases:
+  install:
+    runtime-versions:
+      python: 3.11
+    commands:
+      - echo "Installing dependencies..."
+      - pip install -r app/backend-main/requirements.txt
+      - apt-get update && apt-get install -y jq postgresql-client
+
+  pre_build:
+    commands:
+      - echo "Fetching secrets from Secrets Manager..."
+      - |
+        SECRET_STRING=$(aws secretsmanager get-secret-value --secret-id "$SECRETS_ARN" --query SecretString --output text)
+
+        if [ -z "$SECRET_STRING" ]; then
+          echo "Failed to retrieve secrets. Exiting..."
+          exit 1
+        fi
+
+        echo "$SECRET_STRING" | jq -r 'to_entries|map("export \(.key)=\(.value|@sh)")|.[]' >> /tmp/secrets.env
+        # cat /tmp/secrets.env
+        . /tmp/secrets.env
+        echo "Secrets loaded. DB host: $DB_HOST"
+
+  build:
+    commands:
+      - echo "Running Django migrations..."
+      - python manage.py migrate --noinput

@@ -1,0 +1,14 @@
+{
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Sid": "AllowGovCloudELBAccessLogs",
+            "Effect": "Allow",
+            "Principal": {
+                "AWS": "arn:aws-us-gov:iam::190560391635:root"
+            },
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws-us-gov:s3:::${bucket_name}/AWSLogs/${account_id}/*"
+        }
+    ]
+}

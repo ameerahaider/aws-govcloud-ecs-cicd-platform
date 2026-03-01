@@ -1,0 +1,227 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Create S3 buckets, DynamoDB tables, and IAM roles for Application Terraform backends and GitHub Actions.
+
+Parameters:
+  Branch:
+    Type: String
+    Default: dev
+  Env:
+    Type: String
+    Default: dev
+  InfraRepoName:
+    Type: String
+    Default: CLDNT/project-IAC
+  DevOpsAccountId:
+    Type: String
+    Default: "<DevOps Account ID>"
+  NetworkAccountId:
+    Type: String
+    Default: "<Networking Account ID>"
+  AppAccountId:
+    Type: String
+    Default: "<Dev Account ID>"
+
+Resources:
+  #######################
+  ## S3 Buckets
+  #######################
+
+  SecretsStateBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub project-${Env}-secrets-infra-state-bucket
+
+  AppInfraStateBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub project-${Env}-app-infra-state-bucket
+
+  AppNetworkStateBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub project-${Env}-app-network-infra-state-bucket
+
+  #######################
+  ## DynamoDB Lock Tables
+  #######################
+
+  SecretsStateLock:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub project-${Env}-secrets-infra-state-lock
+      AttributeDefinitions:
+        - AttributeName: LockID
+          AttributeType: S
+      KeySchema:
+        - AttributeName: LockID
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+
+  AppInfraStateLock:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub project-${Env}-app-infra-state-lock
+      AttributeDefinitions:
+        - AttributeName: LockID
+          AttributeType: S
+      KeySchema:
+        - AttributeName: LockID
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+
+  AppNetworkStateLock:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub project-${Env}-app-network-infra-state-lock
+      AttributeDefinitions:
+        - AttributeName: LockID
+          AttributeType: S
+      KeySchema:
+        - AttributeName: LockID
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+
+  #######################
+  ## IAM Roles
+  #######################
+
+  GithubActionSecretsInfraRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub github-action-${Env}-secrets-infra
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub arn:aws-us-gov:iam::${DevOpsAccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+              StringLike:
+                token.actions.githubusercontent.com:sub: !Sub repo:${InfraRepoName}:ref:refs/heads/${Branch}
+      Policies:
+        - PolicyName: AssumeAndStateAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: sts:AssumeRole
+                Resource: !Sub arn:aws-us-gov:iam::${AppAccountId}:role/project-${Env}-secrets-infra-tf
+              - Sid: TerraformStateS3
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                  - s3:ListBucket
+                Resource:
+                  - !Sub arn:aws-us-gov:s3:::project-${Env}-secrets-infra-state-bucket
+                  - !Sub arn:aws-us-gov:s3:::project-${Env}-secrets-infra-state-bucket/*
+              - Sid: TerraformStateLockDDB
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:UpdateItem
+                Resource: !Sub arn:aws-us-gov:dynamodb:us-gov-east-1:${DevOpsAccountId}:table/project-${Env}-secrets-infra-state-lock
+              - Sid: ReadSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Sub arn:aws-us-gov:secretsmanager:us-gov-east-1:${DevOpsAccountId}:secret:project/slack/*
+
+  GithubActionAppInfraRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub github-action-${Env}-app-infra
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub arn:aws-us-gov:iam::${DevOpsAccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+              StringLike:
+                token.actions.githubusercontent.com:sub: !Sub repo:${InfraRepoName}:ref:refs/heads/${Branch}
+      Policies:
+        - PolicyName: AssumeAndStateAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: sts:AssumeRole
+                Resource: !Sub arn:aws-us-gov:iam::${AppAccountId}:role/project-${Env}-app-infra-tf
+              - Sid: TerraformStateS3
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                  - s3:ListBucket
+                Resource:
+                  - !Sub arn:aws-us-gov:s3:::project-${Env}-app-infra-state-bucket
+                  - !Sub arn:aws-us-gov:s3:::project-${Env}-app-infra-state-bucket/*
+              - Sid: TerraformStateLockDDB
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:UpdateItem
+                Resource: !Sub arn:aws-us-gov:dynamodb:us-gov-east-1:${DevOpsAccountId}:table/project-${Env}-app-infra-state-lock
+              - Sid: ReadSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Sub arn:aws-us-gov:secretsmanager:us-gov-east-1:${DevOpsAccountId}:secret:project/slack/*
+
+  GithubActionAppNetworkInfraRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub github-action-${Env}-app-network-infra
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub arn:aws-us-gov:iam::${DevOpsAccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+              StringLike:
+                token.actions.githubusercontent.com:sub: !Sub repo:${InfraRepoName}:ref:refs/heads/${Branch}
+      Policies:
+        - PolicyName: AssumeAndStateAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: sts:AssumeRole
+                Resource: !Sub arn:aws-us-gov:iam::${NetworkAccountId}:role/project-${Env}-app-network-infra-tf
+              - Sid: TerraformStateS3
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                  - s3:ListBucket
+                Resource:
+                  - !Sub arn:aws-us-gov:s3:::project-${Env}-app-network-infra-state-bucket
+                  - !Sub arn:aws-us-gov:s3:::project-${Env}-app-network-infra-state-bucket/*
+              - Sid: TerraformStateLockDDB
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:UpdateItem
+                Resource: !Sub arn:aws-us-gov:dynamodb:us-gov-east-1:${DevOpsAccountId}:table/project-${Env}-app-network-infra-state-lock
+              - Sid: ReadSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Sub arn:aws-us-gov:secretsmanager:us-gov-east-1:${DevOpsAccountId}:secret:project/slack/*

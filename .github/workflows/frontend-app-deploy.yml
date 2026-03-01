@@ -1,0 +1,227 @@
+name: Frontend App Deployment
+on:
+  workflow_dispatch:
+  #push:
+  #  branches:
+  #    - dev
+  #    - main
+
+permissions:
+  id-token: write
+  contents: read
+  issues: write
+
+env:
+  AWS_REGION: us-gov-east-1
+  DEV_FRONTEND_SECRET_ARN: arn:aws-us-gov:secretsmanager:us-gov-east-1:<Dev Account ID>:secret:project/dev/frontend-xWJIt6
+  PROD_FRONTEND_SECRET_ARN: arn:aws-us-gov:secretsmanager:us-gov-east-1:<Prod Account ID>:secret:project/prod/frontend-eeJN0X
+  CONTAINER_NAME: frontend
+  WORKING_DIR: .
+  PROD_ACCOUNT_ID: <Prod Account ID>
+  DEV_ACCOUNT_ID: <Dev Account ID>
+
+jobs:
+  set-env:
+    name: Set environment based on branch
+    runs-on: ubuntu-latest
+
+    outputs:
+      BRANCH: ${{ steps.set-vars.outputs.branch }}
+      ENV: ${{ steps.set-vars.outputs.env }}
+      ECR_REPO_NAME: ${{ steps.set-vars.outputs.ecr_repo_name }}
+      ECS_CLUSTER: ${{ steps.set-vars.outputs.ecs_cluster }}
+      ECS_SERVICE: ${{ steps.set-vars.outputs.ecs_service }}
+      APP_OIDC_ROLE_ARN: ${{ steps.set-vars.outputs.role_arn }}
+      FRONTEND_SECRET_ARN: ${{ steps.set-vars.outputs.frontend_secret_arn}}
+      ACCOUNT_ID: ${{ steps.set-vars.outputs.account_id }}
+    steps:
+      - name: Get current branch and set env
+        id: set-vars
+        run: |
+          BRANCH="${GITHUB_REF##*/}"
+          echo "branch=$BRANCH" >> $GITHUB_OUTPUT
+
+          case "$BRANCH" in
+            dev)
+              ENV="dev"
+              ACCOUNT_ID="${{ env.DEV_ACCOUNT_ID }}"
+              FRONTEND_SECRET_ARN="${{ env.DEV_FRONTEND_SECRET_ARN }}"
+              ;;
+            main)
+              ENV="prod"
+              ACCOUNT_ID="${{ env.PROD_ACCOUNT_ID }}"
+              FRONTEND_SECRET_ARN="${{ env.PROD_FRONTEND_SECRET_ARN }}"
+              ;;
+            *)
+              echo "Unsupported branch: $BRANCH" && exit 1
+              ;;
+          esac
+
+          echo "env=$ENV" >> $GITHUB_OUTPUT
+          echo "account_id=$ACCOUNT_ID" >> $GITHUB_OUTPUT
+          echo "frontend_secret_arn=$FRONTEND_SECRET_ARN" >> $GITHUB_OUTPUT
+          echo "ecr_repo_name=project-$ENV-${{ env.CONTAINER_NAME }}-image" >> $GITHUB_OUTPUT
+          echo "ecs_cluster=project-$ENV-${{ env.CONTAINER_NAME }}-ecs-cluster" >> $GITHUB_OUTPUT
+          echo "ecs_service=project-$ENV-${{ env.CONTAINER_NAME }}-service" >> $GITHUB_OUTPUT
+          echo "role_arn=arn:aws-us-gov:iam::$ACCOUNT_ID:role/github-action-$ENV-${{ env.CONTAINER_NAME }}-app" >> $GITHUB_OUTPUT
+
+  configure:
+    name: Set up OIDC and Shared Environment Variables
+    runs-on: ubuntu-latest
+    needs: set-env
+
+    outputs:
+      image_tag: ${{ steps.tag.outputs.image_tag }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up unique image tag
+        id: tag
+        run: echo "image_tag=git-$(git rev-parse --short HEAD)-$(date +%s)" >> $GITHUB_OUTPUT
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ needs.set-env.outputs.APP_OIDC_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+  build-and-push:
+    name: Build & Push Docker Image to ECR
+    runs-on: ubuntu-latest
+    needs: [configure, set-env]
+
+    defaults:
+      run:
+        working-directory: ${{env.WORKING_DIR}}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ needs.set-env.outputs.APP_OIDC_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build & Push Docker Image
+        run: |
+          IMAGE_TAG=${{ needs.configure.outputs.image_tag }}
+          ACCOUNT_ID=${{ needs.set-env.outputs.ACCOUNT_ID }}
+          ECR_REGISTRY="$ACCOUNT_ID.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          IMAGE_URI="$ECR_REGISTRY/${{ needs.set-env.outputs.ECR_REPO_NAME }}:$IMAGE_TAG"
+
+          VITE_DOCUMENT_URL=$(aws secretsmanager get-secret-value \
+            --secret-id ${{ needs.set-env.outputs.FRONTEND_SECRET_ARN }} \
+            --query 'SecretString' --output text | jq -r '."VITE_DOCUMENT_URL"')
+
+          echo "Building with VITE_DOCUMENT_URL=$VITE_DOCUMENT_URL"
+
+          docker build \
+            --build-arg VITE_DOCUMENT_URL="$VITE_DOCUMENT_URL" \
+            -t $IMAGE_URI .
+
+          echo "Image URI: $IMAGE_URI"
+          docker push $IMAGE_URI
+
+          echo "IMAGE_URI=$IMAGE_URI" >> $GITHUB_ENV
+
+  manual-approval:
+    name: Manual Approval
+    runs-on: ubuntu-latest
+    needs: [configure, build-and-push, set-env]
+    if: success()
+
+    steps:
+      - name: Wait for Approval via Issue
+        uses: trstringer/manual-approval@v1
+        with:
+          secret: ${{ secrets.GITHUB_TOKEN }}
+          approvers: ameerahaider
+          minimum-approvals: 1
+          issue-title: "Manual Approval Required for ECS Deployment"
+          issue-body: "Please comment 'approve' or 'deny' to continue."
+
+  deploy:
+    name: Register Task Definition & Deploy ECS Service
+    runs-on: ubuntu-latest
+    needs: [configure, manual-approval, set-env]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ needs.set-env.outputs.APP_OIDC_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Extract Task Family
+        id: get-task-family
+        run: |
+          TASK_DEF_ARN=$(aws ecs describe-services \
+            --cluster ${{ needs.set-env.outputs.ECS_CLUSTER }} \
+            --services ${{ needs.set-env.outputs.ECS_SERVICE }} \
+            --query "services[0].taskDefinition" --output text)
+          TASK_FAMILY=$(basename $TASK_DEF_ARN | cut -d':' -f1)
+          echo "task_family=$TASK_FAMILY" >> $GITHUB_OUTPUT
+
+      - name: Prepare new Task Definition
+        id: task-def
+        run: |
+          IMAGE_TAG=${{ needs.configure.outputs.image_tag }}
+          ACCOUNT_ID=$(aws sts get-caller-identity --query "Account" --output text)
+          ECR_REGISTRY="$ACCOUNT_ID.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          IMAGE_URI="$ECR_REGISTRY/${{ needs.set-env.outputs.ECR_REPO_NAME }}:$IMAGE_TAG"
+
+          TASK_FAMILY=${{ steps.get-task-family.outputs.task_family }}
+
+          EXISTING=$(aws ecs describe-task-definition --task-definition "$TASK_FAMILY")
+
+          NEW_DEF=$(echo $EXISTING | jq --arg IMAGE "$IMAGE_URI" \
+            --arg CONTAINER "${{ env.CONTAINER_NAME }}" \
+            '
+            .taskDefinition |
+            {
+              family: .family,
+              networkMode: .networkMode,
+              requiresCompatibilities: .requiresCompatibilities,
+              cpu: .cpu,
+              memory: .memory,
+              executionRoleArn: .executionRoleArn,
+              taskRoleArn: .taskRoleArn,
+              containerDefinitions: (
+                .containerDefinitions | map(
+                  if .name == $CONTAINER then
+                    .image = $IMAGE
+                  else
+                    .
+                  end
+                )
+              )
+            }')
+
+          echo "$NEW_DEF" > new-task-def.json
+
+      - name: Register new Task Definition
+        id: register
+        run: |
+          NEW_TASK_DEF_ARN=$(aws ecs register-task-definition \
+            --cli-input-json file://new-task-def.json \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text)
+          echo "NEW_TASK_DEF_ARN=$NEW_TASK_DEF_ARN" >> $GITHUB_ENV
+
+      - name: Deploy to ECS
+        run: |
+          aws ecs update-service \
+            --cluster ${{ needs.set-env.outputs.ECS_CLUSTER }} \
+            --service ${{ needs.set-env.outputs.ECS_SERVICE }} \
+            --task-definition ${{ env.NEW_TASK_DEF_ARN }} \
+            --force-new-deployment

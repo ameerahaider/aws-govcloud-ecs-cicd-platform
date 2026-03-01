@@ -1,0 +1,166 @@
+name: Application Infrastructure Workflow
+
+on:
+  workflow_dispatch:
+  #push:
+  #  branches:
+  #    - dev
+  #    - main
+
+permissions:
+  id-token: write
+  contents: read
+  issues: write
+
+env:
+  AWS_REGION: us-gov-east-1
+  APPROVER: ameerahaider
+
+jobs:
+  set-env-vars:
+    name: Set Environment Variables from Branch
+    runs-on: ubuntu-latest
+
+    outputs:
+      ENV: ${{ steps.set.outputs.env }}
+      VARIABLES_FILE: ${{ steps.set.outputs.variables_file }}
+      BACKEND_BUCKET: ${{ steps.set.outputs.backend_bucket }}
+      BACKEND_TABLE: ${{ steps.set.outputs.backend_table }}
+      GITHUB_ROLE: ${{ steps.set.outputs.github_role }}
+      CODE_DIRECTORY: ${{ steps.set.outputs.code_dir }}
+
+    steps:
+      - id: set
+        run: |
+          BRANCH="${{ github.ref_name }}"
+          echo "Branch: $BRANCH"
+
+          # Map branch to environment name
+          case "$BRANCH" in
+            dev)     ENV="dev" ;;
+            main)    ENV="prod" ;;
+            *)       echo "Unsupported branch: $BRANCH" && exit 1 ;;
+          esac
+
+          echo "env=$ENV" >> $GITHUB_OUTPUT
+          echo "github_role=arn:aws-us-gov:iam::<DevOps Account ID>:role/github-action-${ENV}-app-infra" >> $GITHUB_OUTPUT
+          echo "code_dir=app-infra/Application-Infrastructure" >> $GITHUB_OUTPUT
+          echo "variables_file=${ENV}-terraform.tfvars" >> $GITHUB_OUTPUT
+          echo "backend_bucket=project-${ENV}-app-infra-state-bucket" >> $GITHUB_OUTPUT
+          echo "backend_table=project-${ENV}-app-infra-state-lock" >> $GITHUB_OUTPUT
+
+  terraform-plan:
+    name: Terraform Plan
+    runs-on: ubuntu-latest
+    needs: set-env-vars
+
+    defaults:
+      run:
+        working-directory: ${{ needs.set-env-vars.outputs.CODE_DIRECTORY }}
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Run TFLint
+        uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: latest
+      - run: |
+          tflint --init
+          tflint --format=compact || true
+
+      - name: Run Checkov
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: ${{ needs.set-env-vars.outputs.CODE_DIRECTORY }}
+          quiet: true
+          skip_check: CKV_AWS_338,CKV_AWS_290,CKV_AWS_355,CKV_AWS_152,CKV_AWS_150,CKV_AWS_382,CKV_AWS_158,CKV2_AWS_5,CKV_AWS_144,CKV_AWS_145,CKV2_AWS_61,CKV2_AWS_62,CKV_AWS_18,CKV_AWS_27
+          soft_fail: true
+
+      - name: Run Terrascan
+        uses: accurics/terrascan-action@main
+        with:
+          iac_type: terraform
+          iac_version: v14
+          policy_type: aws
+          only_warn: true
+          iac_dir: ${{ needs.set-env-vars.outputs.CODE_DIRECTORY }}
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ needs.set-env-vars.outputs.GITHUB_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Terraform Init
+        run: terraform init -reconfigure -backend-config="bucket=${{ needs.set-env-vars.outputs.BACKEND_BUCKET }}" -backend-config="dynamodb_table=${{ needs.set-env-vars.outputs.BACKEND_TABLE }}"
+
+      - name: Terraform Plan
+        run: terraform plan -var-file="${{ needs.set-env-vars.outputs.VARIABLES_FILE }}" -out=tfplan.out
+
+      - name: Upload plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan
+          path: ${{ needs.set-env-vars.outputs.CODE_DIRECTORY }}/tfplan.out
+
+  manual-approval:
+    name: Manual Approval
+    runs-on: ubuntu-latest
+    needs: terraform-plan
+    if: success()
+
+    steps:
+      - name: Wait for Approval via Issue
+        uses: trstringer/manual-approval@v1
+        with:
+          secret: ${{ secrets.GITHUB_TOKEN }}
+          approvers: ${{ env.APPROVER }}
+          minimum-approvals: 1
+          issue-title: "Manual Approval Required for Terraform Apply"
+          issue-body: "Please comment 'approve' or 'deny' to continue."
+
+  terraform-apply:
+    name: Terraform Apply
+    runs-on: ubuntu-latest
+    needs:
+      - set-env-vars
+      - terraform-plan
+      - manual-approval
+
+    defaults:
+      run:
+        working-directory: ${{ needs.set-env-vars.outputs.CODE_DIRECTORY }}
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Download plan
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan
+          path: ${{ needs.set-env-vars.outputs.CODE_DIRECTORY }}
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ needs.set-env-vars.outputs.GITHUB_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Terraform Init
+        run: terraform init -reconfigure -backend-config="bucket=${{ needs.set-env-vars.outputs.BACKEND_BUCKET }}" -backend-config="dynamodb_table=${{ needs.set-env-vars.outputs.BACKEND_TABLE }}"
+
+      - name: Terraform Apply
+        run: terraform apply -var-file="${{ needs.set-env-vars.outputs.VARIABLES_FILE }}" tfplan.out

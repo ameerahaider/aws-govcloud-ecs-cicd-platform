@@ -1,0 +1,122 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: IAM Role in the network account for Terraform deployments related to app-network infrastructure.
+
+Parameters:
+  Env:
+    Type: String
+    Default: dev
+  DevOpsAccountId:
+    Type: String
+    Default: "<DevOps Account ID>"
+
+Resources:
+  AppNetworkInfraTfRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub project-${Env}-app-network-infra-tf
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS:
+                - !Sub arn:aws-us-gov:iam::${DevOpsAccountId}:root
+                - !Sub arn:aws-us-gov:iam::${DevOpsAccountId}:role/github-action-${Env}-app-network-infra
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: AppNetworkInfraPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - acm:RequestCertificate
+                  - acm:DescribeCertificate
+                  - acm:ListCertificates
+                  - acm:AddTagsToCertificate
+                  - acm:DeleteCertificate
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - ec2:CreateSecurityGroup
+                  - ec2:AuthorizeSecurityGroupIngress
+                  - ec2:AuthorizeSecurityGroupEgress
+                  - ec2:RevokeSecurityGroupIngress
+                  - ec2:RevokeSecurityGroupEgress
+                  - ec2:DeleteSecurityGroup
+                  - ec2:DescribeSecurityGroups
+                  - ec2:CreateTags
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - elasticloadbalancing:DescribeLoadBalancerAttributes
+                  - elasticloadbalancing:DescribeTags
+                  - elasticloadbalancing:ApplySecurityGroupsToLoadBalancer
+                  - elasticloadbalancing:AttachLoadBalancerToSubnets
+                  - elasticloadbalancing:ConfigureHealthCheck
+                  - elasticloadbalancing:CreateLoadBalancer
+                  - elasticloadbalancing:CreateLoadBalancerListeners
+                  - elasticloadbalancing:CreateListener
+                  - elasticloadbalancing:ModifyTargetGroup
+                  - elasticloadbalancing:ModifyTargetGroupAttributes
+                  - elasticloadbalancing:CreateTargetGroup
+                  - elasticloadbalancing:DeleteLoadBalancer
+                  - elasticloadbalancing:DeleteLoadBalancerListeners
+                  - elasticloadbalancing:DetachLoadBalancerFromSubnets
+                  - elasticloadbalancing:DisableAvailabilityZonesForLoadBalancer
+                  - elasticloadbalancing:EnableAvailabilityZonesForLoadBalancer
+                  - elasticloadbalancing:ModifyLoadBalancerAttributes
+                  - elasticloadbalancing:SetLoadBalancerListenerSSLCertificate
+                  - elasticloadbalancing:SetLoadBalancerPoliciesForBackendServer
+                  - elasticloadbalancing:AddTags
+                  - elasticloadbalancing:RemoveTags
+                  - elasticloadbalancing:DescribeLoadBalancers
+                  - elasticloadbalancing:DescribeTargetGroups
+                  - elasticloadbalancing:DescribeTargetGroupAttributes
+                  - elasticloadbalancing:DescribeListeners
+                  - elasticloadbalancing:DescribeListenerAttributes
+                  - elasticloadbalancing:DeleteListener
+                  - elasticloadbalancing:DescribeRules
+                  - elasticloadbalancing:DeleteTargetGroup
+                  - elasticloadbalancing:DeleteRule
+                  - elasticloadbalancing:ModifyRule
+                  - elasticloadbalancing:CreateRule
+                  - elasticloadbalancing:AddListenerCertificates
+                  - elasticloadbalancing:ModifyListener
+                  - elasticloadbalancing:ModifyListenerAttributes
+                  - elasticloadbalancing:RemoveListenerCertificates
+                  - elasticloadbalancing:SetRulePriorities
+                  - elasticloadbalancing:SetSubnets
+                  - elasticloadbalancing:SetSecurityGroups
+                  - elasticloadbalancing:SetWebAcl
+                  - elasticloadbalancing:DescribeListenerCertificates
+                  - elasticloadbalancing:DescribeSSLPolicies
+                  - elasticloadbalancing:DescribeTargetHealth
+                  - elasticloadbalancing:GetTrustStoreCaCertificatesBundle
+                  - elasticloadbalancing:GetTrustStoreRevocationContent
+                  - ec2:DescribeNetworkInterfaces
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - ec2:DescribeVpcs
+                  - ec2:DescribeSubnets
+                  - ec2:DescribeRouteTables
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - s3:CreateBucket
+                  - s3:PutBucketPolicy
+                  - s3:PutEncryptionConfiguration
+                  - s3:PutBucketTagging
+                  - s3:ListBucket
+                  - s3:ListTagsForResource
+                  - s3:PutBucketLogging
+                  - s3:PutBucketVersioning
+                  - s3:PutBucketPublicAccessBlock
+                  - s3:DeleteBucketPolicy
+                  - s3:PutBucketAcl
+                  - s3:TagResource
+                  - s3:UntagResource
+                  - s3:Get*
+                  - s3:DeleteBucket"
+                Resource: "*"
